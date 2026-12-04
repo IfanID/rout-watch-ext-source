@@ -127,8 +127,9 @@ class OppadramaProvider : MainAPI() {
 
     /**
      * Satu sumber player diproses berurutan: API vid.oppadrama.cc, player
-     * morencius, player abyss, lalu extractor bawaan Cloudstream. Mengembalikan
-     * true bila ada tautan yang benar-benar dikirim ke [callback].
+     * morencius, player abyss, player gdriveplayer, player embedorigin, lalu
+     * extractor bawaan Cloudstream. Mengembalikan true bila ada tautan yang
+     * benar-benar dikirim ke [callback].
      */
     private suspend fun handleSource(
         source: String,
@@ -151,6 +152,8 @@ class OppadramaProvider : MainAPI() {
         if (Abyss.matches(source) && playAbyss(source, callback)) return true
 
         if (GDRIVEPLAYER_URL.containsMatchIn(source) && playGdriveplayer(source, callback)) return true
+
+        if (EMBEDORIGIN_URL.containsMatchIn(source) && playEmbedorigin(source, callback)) return true
 
         // Sisa server (embedorigin.cc dan sejenisnya) diserahkan ke extractor bawaan.
         return runCatching { loadExtractor(source, "$ORIGIN/", subtitleCallback, callback) }
@@ -213,6 +216,36 @@ class OppadramaProvider : MainAPI() {
             output.append(value.toChar())
         }
         return output.toString()
+    }
+
+    /**
+     * embedorigin.cc (label "Origin") memakai API JSON: halaman `/e/<kode>`
+     * meminta playlist ke `app/v1/play/<kode>?embed=1&ref=<domain pemanggil>`.
+     * Parameter `ref` wajib; tanpa itu server membalas 403 "Video embed
+     * restricted for this domain". Referer header tidak berpengaruh.
+     */
+    private suspend fun playEmbedorigin(url: String, callback: (ExtractorLink) -> Unit): Boolean {
+        val code = EMBEDORIGIN_URL.find(url)?.groupValues?.getOrNull(1) ?: return false
+        val playUrl = "https://$EMBEDORIGIN_HOST/app/v1/play/$code?embed=1&ref=$ORIGIN/"
+
+        val response = runCatching {
+            app.get(
+                playUrl,
+                headers = HUMAN_HEADERS,
+                referer = "https://$EMBEDORIGIN_HOST/",
+            ).parsedSafe<EmbedoriginPlayResponse>()
+        }.getOrNull() ?: return false
+
+        val hls = response.hls?.ifBlank { null }
+        val streamUrl = hls ?: response.mp4?.ifBlank { null } ?: return false
+        val type = if (hls != null) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+
+        callback.invoke(
+            newExtractorLink(name, "Origin", streamUrl, type) {
+                this.referer = "https://$EMBEDORIGIN_HOST/"
+            }
+        )
+        return true
     }
 
     /**
@@ -408,6 +441,7 @@ class OppadramaProvider : MainAPI() {
         const val PLAYER_URL = "https://vid.oppadrama.cc"
         const val MORENCIUS_ORIGIN = "https://morencius.com"
         const val GDRIVEPLAYER_ORIGIN = "https://gdriveplayer.to"
+        const val EMBEDORIGIN_HOST = "embedorigin.cc"
 
         // Situs menolak User-Agent non-browser dengan balasan "Access Denied.",
         // sehingga UA browser harus dipasang eksplisit; cookie menandai manusia.
@@ -424,6 +458,7 @@ class OppadramaProvider : MainAPI() {
         val IFRAME_SRC = Regex("""src="([^"]+)"""")
         val MORENCIUS_URL = Regex("""morencius\.com/""")
         val GDRIVEPLAYER_URL = Regex("""gdriveplayer\.[a-z]+/embed2\.php""")
+        val EMBEDORIGIN_URL = Regex("""embedorigin\.cc/e/([A-Za-z0-9]+)""")
         val GDRIVE_PACKED =
             Regex("""var [A-Za-z_$][A-Za-z0-9_$]*\s*=\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*atob\("([^"]+)"\)""")
         val GDRIVE_HLS = Regex("""HLS="([^"]+)"""")
