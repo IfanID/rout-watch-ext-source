@@ -127,8 +127,8 @@ class OppadramaProvider : MainAPI() {
 
     /**
      * Satu sumber player diproses berurutan: API vid.oppadrama.cc, player
-     * morencius, lalu extractor bawaan Cloudstream. Mengembalikan true bila ada
-     * tautan yang benar-benar dikirim ke [callback].
+     * morencius, player abyss, lalu extractor bawaan Cloudstream. Mengembalikan
+     * true bila ada tautan yang benar-benar dikirim ke [callback].
      */
     private suspend fun handleSource(
         source: String,
@@ -148,9 +148,31 @@ class OppadramaProvider : MainAPI() {
 
         if (MORENCIUS_URL.containsMatchIn(source) && playMorencius(source, callback)) return true
 
+        if (Abyss.matches(source) && playAbyss(source, callback)) return true
+
         // Sisa server (embedorigin.cc dan sejenisnya) diserahkan ke extractor bawaan.
         return runCatching { loadExtractor(source, "$ORIGIN/", subtitleCallback, callback) }
             .getOrDefault(false)
+    }
+
+    /**
+     * Server abyss menyimpan tautan putar di halaman embed; tautan itu lalu
+     * diubah menjadi rute `/sora/` yang butuh Referer halaman player dan tidak
+     * boleh membawa header Origin.
+     */
+    private suspend fun playAbyss(url: String, callback: (ExtractorLink) -> Unit): Boolean {
+        val streams = Abyss.resolve(url, HUMAN_HEADERS)
+        if (streams.isEmpty()) return false
+
+        streams.forEach { stream ->
+            callback.invoke(
+                newExtractorLink(name, "Abyss", stream.url, ExtractorLinkType.VIDEO) {
+                    this.referer = Abyss.REFERER
+                    this.quality = stream.quality
+                }
+            )
+        }
+        return true
     }
 
     /**
