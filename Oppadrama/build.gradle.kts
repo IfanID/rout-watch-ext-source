@@ -1,4 +1,4 @@
-version = 5
+version = 6
 
 cloudstream {
     description = "Drama Korea, film, dan variety show subtitle Indonesia dari Oppadrama"

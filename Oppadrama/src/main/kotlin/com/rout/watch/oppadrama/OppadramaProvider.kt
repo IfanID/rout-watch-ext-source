@@ -150,6 +150,8 @@ class OppadramaProvider : MainAPI() {
 
         if (Abyss.matches(source) && playAbyss(source, callback)) return true
 
+        if (GDRIVEPLAYER_URL.containsMatchIn(source) && playGdriveplayer(source, callback)) return true
+
         // Sisa server (embedorigin.cc dan sejenisnya) diserahkan ke extractor bawaan.
         return runCatching { loadExtractor(source, "$ORIGIN/", subtitleCallback, callback) }
             .getOrDefault(false)
@@ -173,6 +175,44 @@ class OppadramaProvider : MainAPI() {
             )
         }
         return true
+    }
+
+    /**
+     * gdriveplayer.to menyembunyikan tautan putar di balik skrip terobfuskasi:
+     * kunci pendek dan payload Base64 di-XOR byte-per-byte. Hasil dekodenya
+     * memuat nilai `HLS` menuju playlist m3u8 di host yang sama.
+     */
+    private suspend fun playGdriveplayer(url: String, callback: (ExtractorLink) -> Unit): Boolean {
+        val html = runCatching {
+            app.get(url, headers = HUMAN_HEADERS, referer = "$ORIGIN/").text
+        }.getOrNull() ?: return false
+
+        val script = decodeGdriveScript(html) ?: return false
+        val hls = GDRIVE_HLS.find(script)?.groupValues?.getOrNull(1) ?: return false
+        val streamUrl = if (hls.startsWith("http")) hls else "$GDRIVEPLAYER_ORIGIN/$hls"
+
+        callback.invoke(
+            newExtractorLink(name, "GDrivePlayer", streamUrl, ExtractorLinkType.M3U8) {
+                this.referer = "$GDRIVEPLAYER_ORIGIN/"
+            }
+        )
+        return true
+    }
+
+    /** Bongkar skrip XOR gdriveplayer: key dan payload Base64 diambil dari atributnya. */
+    private fun decodeGdriveScript(html: String): String? {
+        val packed = GDRIVE_PACKED.find(html) ?: return null
+        val key = packed.groupValues[1].toByteArray(Charsets.ISO_8859_1)
+        val payload = runCatching { Base64.decode(packed.groupValues[2], Base64.DEFAULT) }.getOrNull()
+            ?: return null
+        if (key.isEmpty()) return null
+
+        val output = StringBuilder(payload.size)
+        for (index in payload.indices) {
+            val value = (payload[index].toInt() and 0xff) xor (key[index % key.size].toInt() and 0xff)
+            output.append(value.toChar())
+        }
+        return output.toString()
     }
 
     /**
@@ -367,6 +407,7 @@ class OppadramaProvider : MainAPI() {
         const val ORIGIN = "http://212.86.121.175"
         const val PLAYER_URL = "https://vid.oppadrama.cc"
         const val MORENCIUS_ORIGIN = "https://morencius.com"
+        const val GDRIVEPLAYER_ORIGIN = "https://gdriveplayer.to"
 
         // Situs menolak User-Agent non-browser dengan balasan "Access Denied.",
         // sehingga UA browser harus dipasang eksplisit; cookie menandai manusia.
@@ -382,6 +423,10 @@ class OppadramaProvider : MainAPI() {
         val FILE_CODE = Regex("""vid\.oppadrama\.cc/e/([A-Za-z0-9]+)""")
         val IFRAME_SRC = Regex("""src="([^"]+)"""")
         val MORENCIUS_URL = Regex("""morencius\.com/""")
+        val GDRIVEPLAYER_URL = Regex("""gdriveplayer\.[a-z]+/embed2\.php""")
+        val GDRIVE_PACKED =
+            Regex("""var [A-Za-z_$][A-Za-z0-9_$]*\s*=\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*atob\("([^"]+)"\)""")
+        val GDRIVE_HLS = Regex("""HLS="([^"]+)"""")
         val PACKED_JS =
             Regex("""eval\(function\(p,a,c,k,e,d\)\{[\s\S]*?\}\('([\s\S]*?)',(\d+),(\d+),'([\s\S]*?)'\.split\('\|'\)""")
     }
