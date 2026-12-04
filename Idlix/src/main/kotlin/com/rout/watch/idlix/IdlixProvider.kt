@@ -34,7 +34,8 @@ import java.net.URLDecoder
  *
  * Katalog dan detail diambil dari API, sedangkan tautan putar diambil dari
  * endpoint /api/stream milik frontend karena di situ subtitle Indonesia sudah
- * disiapkan. Versi ini tidak memakai login, jadi resolusi yang didapat 480p.
+ * disiapkan. Tanpa login server membatasi resolusi pada 720p; akun yang masuk
+ * lewat pengaturan mengirim header auth sehingga resolusi bisa sampai 1080p.
  */
 class IdlixProvider : MainAPI() {
     override var mainUrl = "https://z3.idlixku.com"
@@ -90,8 +91,7 @@ class IdlixProvider : MainAPI() {
             cast.name?.let { Actor(it, cast.profilePath.toTmdb("w185")) }
         }
         val trailer = parsed.trailerUrl
-        // Rekomendasi bisa dimatikan supaya tidak ada request tambahan saat membuka detail.
-        val related = if (showRecommendations) loadRelated(url, slug) else emptyList()
+        val related = loadRelated(url, slug)
 
         if (url.contains("/movies/")) {
             return newMovieLoadResponse(title, url, TvType.Movie, "movie/$slug") {
@@ -181,19 +181,33 @@ class IdlixProvider : MainAPI() {
         }.getOrNull().orEmpty().mapNotNull { it.toSearchResponse() }
     }
 
-    /** Endpoint /api/stream sering 504/000, jadi dicoba beberapa kali sesuai pengaturan. */
+    /** Endpoint /api/stream sering 504/000, jadi dicoba beberapa kali. */
     private suspend fun fetchStream(request: StreamRequest): ApiStreamResponse? {
-        repeat(streamRetry.coerceIn(MIN_RETRY, MAX_RETRY)) {
+        repeat(STREAM_RETRY) {
             val parsed = runCatching {
                 app.get(
                     "$WEB_URL/api/stream/${request.type}/${request.slug}",
                     params = request.params + ("lang" to "id"),
                     referer = "$WEB_URL/",
+                    headers = authHeaders(),
                 ).parsedSafe<ApiStreamResponse>()
             }.getOrNull()
             if (!parsed?.m3u8s.isNullOrEmpty()) return parsed
         }
         return null
+    }
+
+    /**
+     * Header akun untuk request stream. Tanpa login hasilnya kosong, sehingga
+     * permintaan berjalan sebagai tamu dan resolusi terbatas (720p di play-info).
+     */
+    private fun authHeaders(): Map<String, String> {
+        val token = IdlixProvider.authToken
+        if (token.isBlank()) return emptyMap()
+        return mapOf(
+            "Authorization" to "Bearer $token",
+            "Cookie" to "access_token=$token; has_session=1; has_access=1",
+        )
     }
 
     private fun parseRequest(data: String): StreamRequest? {
@@ -257,15 +271,10 @@ class IdlixProvider : MainAPI() {
         Regex("""/(\d{3,4})\.m3u8""").find(this)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: Qualities.Unknown.value
 
-    /** Filter subtitle menurut pilihan "Bahasa subtitle" di pengaturan. */
+    /** Hanya subtitle Indonesia yang dipakai. */
     private fun isSubtitleWanted(lang: String?): Boolean {
         val code = lang?.lowercase().orEmpty()
-        return when {
-            code.isBlank() -> true
-            code.startsWith("id") -> true
-            code.startsWith("en") -> subtitleMode == SUBTITLE_ID_EN
-            else -> false
-        }
+        return code.isBlank() || code.startsWith("id")
     }
 
     private fun String?.toLanguageName(): String = when (this?.lowercase()) {
@@ -284,15 +293,17 @@ class IdlixProvider : MainAPI() {
 
     companion object {
         const val WEB_URL = "https://idlixmovie.com"
-        const val SUBTITLE_ID = "id"
-        const val SUBTITLE_ID_EN = "id_en"
-        const val MIN_RETRY = 1
-        const val MAX_RETRY = 5
 
-        // Nilai ini diubah lewat pengaturan plugin (tombol gear di beranda).
-        var subtitleMode: String by PreferenceDelegate("idlix_subtitle_mode", SUBTITLE_ID)
-        var streamRetry: Int by PreferenceDelegate("idlix_stream_retry", 3)
-        var showRecommendations: Boolean by PreferenceDelegate("idlix_show_recommendations", true)
+        // Jumlah percobaan saat endpoint stream gagal (504/000).
+        const val STREAM_RETRY = 3
+
+        // Sesi akun; diisi lewat panel login di pengaturan.
+        var authToken: String by PreferenceDelegate("idlix_auth_token", "")
+        var authIdentifier: String by PreferenceDelegate("idlix_auth_identifier", "")
+        var authUsername: String by PreferenceDelegate("idlix_auth_username", "")
+
+        /** True bila access token akun tersimpan. */
+        val isLoggedIn: Boolean get() = authToken.isNotBlank()
 
         private val SEASON_PATTERN = Regex("[?&]season=(\\d+)")
         private val EPISODE_PATTERN = Regex("[?&]episode=(\\d+)")

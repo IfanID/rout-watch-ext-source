@@ -3,8 +3,8 @@ package com.rout.watch.anichin
 import android.util.Base64
 import com.lagradost.cloudstream3.AnimeSearchResponse
 import com.lagradost.cloudstream3.DubStatus
-import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.ErrorLoadingException
+import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
@@ -21,56 +21,117 @@ import com.lagradost.cloudstream3.newAnimeLoadResponse
 import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
+import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
-import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 /**
- * Anichin (anichin.moe), situs donghua ber-tema AnimeStream.
+ * Anichin (anichin.moe), donghua subtitle Indonesia bertema AnimeStream.
  *
- * Katalog, pencarian, detail, dan daftar episode semuanya ada di HTML. Daftar
- * server video disimpan sebagai iframe ber-Base64 di dalam select.mirror,
- * lalu tiap server diserahkan ke extractor bawaan Cloudstream.
+ * Beranda memuat blok "Rilisan Terbaru" dan blok "Rekomendasi" yang dipecah
+ * per genre. Halaman episode tidak memuat daftar episode; daftar itu ada di
+ * halaman series yang ditunjuk breadcrumb. Server video diserahkan ke
+ * extractor bawaan Cloudstream, dengan pembungkus Dailymotion ditangani sendiri.
+ *
+ * Pola pengambilan embed dan pembungkus Dailymotion mengikuti repo MIT
+ * rigaz29/cloudstream-sub-indo (Copyright (c) 2026 ExtremeBoy).
  */
 class AnichinProvider : MainAPI() {
     override var mainUrl = "https://anichin.moe"
     override var name = "Anichin"
     override var lang = "id"
-    override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
     override val hasMainPage = true
     override val hasDownloadSupport = true
+    override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie)
 
-    // Nilai data adalah path beserta query-nya; halaman lanjutan dibentuk di pagedUrl.
     override val mainPage = mainPageOf(
-        "/" to "Rilisan Terbaru",
-        "/anime/?status=&type=&order=update" to "Donghua",
-        "/anime/?status=&type=Movie&order=update" to "Movie",
-        "/ongoing/" to "Sedang Tayang",
-        "/completed/" to "Selesai",
+        "" to "Rilisan Terbaru",
+        RECOMMENDED to "Rekomendasi",
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val document = app.get(pagedUrl(request.data, page), referer = "$mainUrl/").document
-        val items = document.select("div.listupd article.bs").mapNotNull { it.toSearchResponse() }
-        val hasNext = document.selectFirst("div.hpage a.r, div.pagination a.next") != null
-        return newHomePageResponse(request.name, items, hasNext = hasNext)
+        if (request.data == RECOMMENDED) {
+            // Blok rekomendasi hanya ada di beranda dan tidak punya halaman lanjutan.
+            if (page > 1) return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
+            val home = app.get(mainUrl).document
+            val gen = home.selectFirst(".series-gen")
+                ?: return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
+            // Satu tab nav per genre (#series-<id>), isinya satu wadah ber-id sama.
+            val rows = gen.select("ul.nav-tabs a[href^=#]").mapNotNull { tab ->
+                val pane = gen.getElementById(tab.attr("href").removePrefix("#")) ?: return@mapNotNull null
+                val items = pane.select("article.bs").mapNotNull { it.toSearchResponse() }
+                if (items.isEmpty()) null
+                else HomePageList("${request.name}: ${tab.text().trim()}", items)
+            }
+            return newHomePageResponse(rows, hasNext = false)
+        }
+
+        // Rilisan terbaru ada di beranda; arsipnya di /anime/ dengan ?page=N.
+        val url = if (page <= 1) mainUrl else "$mainUrl/anime/?order=update&page=$page"
+        val document = app.get(url).document
+        // Blok "Rilisan Terbaru" memakai .listupd.normal; arsip cukup .listupd.
+        val cards = document.select(".listupd.normal article.bs")
+            .ifEmpty { document.select("div.listupd article.bs") }
+        val items = cards.mapNotNull { it.toSearchResponse() }.distinctBy { it.url }
+        return newHomePageResponse(request.name, items, hasNext = items.isNotEmpty())
     }
 
     override suspend fun search(query: String): List<SearchResponse> =
-        app.get("$mainUrl/", params = mapOf("s" to query), referer = "$mainUrl/").document
+        app.get(mainUrl, params = mapOf("s" to query)).document
             .select("div.listupd article.bs")
             .mapNotNull { it.toSearchResponse() }
+            .distinctBy { it.url }
 
     override suspend fun load(url: String): LoadResponse {
-        val document = app.get(url, referer = "$mainUrl/").document
+        val document = app.get(url).document
 
-        // Halaman episode menautkan balik ke halaman induk lewat "Semua Episode".
-        val parentUrl = document.selectFirst("div.naveps .nvs.nvsc > a[href]")?.attr("href")
-        if (!parentUrl.isNullOrBlank()) return loadSeries(fixUrl(parentUrl))
+        // Halaman episode tidak punya daftar episode; breadcrumb item kedua menunjuk series.
+        val crumbs = document.select("div[itemtype*=BreadcrumbList] a[itemprop=item]")
+        val seriesUrl = crumbs.getOrNull(1)?.attr("href")?.let { fixUrl(it) }
+        val hasEplister = document.selectFirst("div.eplister") != null
 
-        val episodes = parseEpisodes(document, posterOf(document))
-        return if (episodes.isEmpty()) loadSingle(url, document) else buildAnime(url, document, episodes, TvType.Anime)
+        val page = if (!hasEplister && !seriesUrl.isNullOrBlank() && seriesUrl != url) {
+            app.get(seriesUrl).document
+        } else {
+            document
+        }
+
+        val title = page.selectFirst("h1.entry-title")?.text()?.trim()?.ifBlank { null }
+            ?: crumbs.getOrNull(1)?.text()?.trim()?.ifBlank { null }
+            ?: throw ErrorLoadingException("Judul tidak ditemukan")
+
+        val poster = page.selectFirst("div.thumb img")?.imageUrl()
+            ?: page.selectFirst("meta[property=og:image]")?.attr("content")?.let { fixUrl(it) }
+
+        val tags = page.select("div.genxed a").mapNotNull { it.text().trim().ifBlank { null } }
+        val plot = page.select("div.desc p, div.bigcontent p").text().trim().ifBlank { null }
+
+        val episodes = page.select("div.eplister ul li a").mapNotNull { link ->
+            val href = fixUrlNull(link.attr("href")) ?: return@mapNotNull null
+            newEpisode(href) {
+                this.name = link.selectFirst(".epl-title")?.text()?.trim()?.ifBlank { null }
+                this.episode = link.selectFirst(".epl-num")?.text()?.filter { it.isDigit() }?.toIntOrNull()
+                this.posterUrl = poster
+            }
+        }
+
+        if (episodes.isEmpty()) {
+            return newMovieLoadResponse(title, url, TvType.AnimeMovie, url) {
+                this.posterUrl = poster
+                this.posterHeaders = imageHeaders()
+                this.plot = plot
+                this.tags = tags
+            }
+        }
+
+        return newAnimeLoadResponse(title, url, TvType.Anime) {
+            this.posterUrl = poster
+            this.posterHeaders = imageHeaders()
+            this.plot = plot
+            this.tags = tags
+            addEpisodes(DubStatus.Subbed, episodes)
+        }
     }
 
     override suspend fun loadLinks(
@@ -81,111 +142,78 @@ class AnichinProvider : MainAPI() {
     ): Boolean {
         val document = app.get(data, referer = "$mainUrl/").document
 
-        // Tiap server disimpan sebagai iframe ber-Base64 di dalam <select class="mirror">.
-        val iframes = document.select("select.mirror option")
-            .mapNotNull { option -> option.attr("value").toIframeSrc() }
-            .plus(document.select("div.player-embed iframe").mapNotNull { it.attr("src").ifBlank { null } })
-            .distinct()
-
-        iframes.forEach { source ->
-            loadExtractor(source, data, subtitleCallback, callback)
+        // Kumpulkan setiap server sekali: iframe utama dan pilihan mirror ber-Base64.
+        val embeds = linkedSetOf<String>()
+        document.select("#embed_holder iframe[src], .player-embed iframe[src], #pembed iframe[src]").forEach { iframe ->
+            iframe.attr("src").trim().ifBlank { null }?.let(embeds::add)
         }
-        return iframes.isNotEmpty()
+        document.select("select.mirror option[value]").forEach { option ->
+            decodeEmbed(option.attr("value"))?.let(embeds::add)
+        }
+
+        if (embeds.isEmpty()) return false
+
+        embeds.forEach { embed -> extract(embed, data, subtitleCallback, callback) }
+        return true
     }
 
-    private suspend fun loadSeries(url: String, document: Document? = null): LoadResponse {
-        val page = document ?: app.get(url, referer = "$mainUrl/").document
-        return buildAnime(url, page, parseEpisodes(page, posterOf(page)), TvType.Anime)
-    }
-
-    /** Halaman tanpa daftar episode (mis. movie tunggal) diperlakukan sebagai satu episode. */
-    private suspend fun loadSingle(url: String, document: Document): LoadResponse {
-        val title = titleOf(document) ?: throw ErrorLoadingException("Judul tidak ditemukan")
-        val episodes = listOf(newEpisode(url) { this.name = title })
-        return buildAnime(url, document, episodes, TvType.AnimeMovie)
-    }
-
-    private suspend fun buildAnime(
+    private suspend fun extract(
         url: String,
-        document: Document,
-        episodes: List<Episode>,
-        type: TvType
-    ): LoadResponse {
-        val title = titleOf(document) ?: throw ErrorLoadingException("Judul tidak ditemukan")
-        return newAnimeLoadResponse(title, url, type) {
-            this.posterUrl = posterOf(document)
-            this.plot = plotOf(document)
-            this.tags = tagsOf(document)
-            addEpisodes(DubStatus.Subbed, episodes)
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val full = if (url.startsWith("//")) "https:$url" else url
+        // Dailymotion di balik pembungkus (player.nunadrama.sbs): ambil id videonya.
+        if (full.contains("nunadrama") || full.contains("geo.dailymotion.com")) {
+            val id = Regex("""video=([A-Za-z0-9]+)""").find(full)?.groupValues?.getOrNull(1)
+            if (id != null) loadExtractor("https://www.dailymotion.com/embed/video/$id", referer, subtitleCallback, callback)
+            return
         }
+        loadExtractor(full, referer, subtitleCallback, callback)
     }
-
-    private fun parseEpisodes(document: Document, poster: String?): List<Episode> =
-        document.select("div.eplister ul li a[href]").mapNotNull { link ->
-            val href = fixUrlNull(link.attr("href")) ?: return@mapNotNull null
-            // Nomor episode kadang menempel teks seperti "237 END", jadi diambil angkanya saja.
-            val number = link.selectFirst(".epl-num")?.text()?.filter { it.isDigit() }?.toIntOrNull()
-            newEpisode(href) {
-                this.name = link.selectFirst(".epl-title")?.text()?.trim()?.ifBlank { null }
-                    ?: "Episode $number"
-                this.episode = number
-                this.posterUrl = poster
-            }
-        }
 
     private fun Element.toSearchResponse(): AnimeSearchResponse? {
-        val link = selectFirst("div.bsx > a.tip")
-            ?: selectFirst("a.tip")
-            ?: selectFirst("h4 a.series")
-            ?: selectFirst("a.series")
-            ?: return null
+        val link = selectFirst("div.bsx > a.tip") ?: selectFirst("a.tip") ?: return null
         val href = fixUrlNull(link.attr("href")) ?: return null
-        val title = link.attr("title").ifBlank { selectFirst(".tt h2")?.text().orEmpty() }.trim()
-        if (title.isBlank()) return null
+        // .tt memuat nama series sebagai teks langsung, h2 berisi judul episode.
+        val title = selectFirst(".tt")?.ownText()?.trim()?.ifBlank { null }
+            ?: selectFirst(".tt h2")?.text()?.trim()?.ifBlank { null }
+            ?: link.attr("title").trim().ifBlank { null }
+            ?: return null
 
-        val poster = selectFirst("img.ts-post-image")?.attr("src")?.ifBlank { null }
-        return newAnimeSearchResponse(title, href, selectFirst(".typez").toTvType()) {
+        val poster = selectFirst(".limit img")?.imageUrl()
+        val isMovie = selectFirst(".typez")?.text()?.contains("Movie", ignoreCase = true) == true
+
+        return newAnimeSearchResponse(title, href, if (isMovie) TvType.AnimeMovie else TvType.Anime) {
             this.posterUrl = poster
+            this.posterHeaders = imageHeaders()
         }
     }
 
-    private fun Element?.toTvType(): TvType =
-        if (this?.text()?.contains("Movie", ignoreCase = true) == true) TvType.AnimeMovie else TvType.Anime
+    /** Gambar kartu memakai data-src (lazy) lalu src; URL-nya dirapikan ke absolut. */
+    private fun Element.imageUrl(): String? =
+        (attr("data-src").ifBlank { null } ?: attr("src").ifBlank { null })?.let { fixUrl(it) }
 
-    private fun String.toIframeSrc(): String? {
-        if (isBlank()) return null
-        val decoded = runCatching { String(Base64.decode(this, Base64.DEFAULT)) }.getOrNull()
-            ?: return null
-        return IFRAME_SRC.find(decoded)?.groupValues?.getOrNull(1)
+    /** Ambil src iframe dari nilai mirror; nilai bisa Base64 atau URL langsung. */
+    private fun decodeEmbed(value: String): String? {
+        if (value.isBlank()) return null
+        if (value.startsWith("http://") || value.startsWith("https://")) return value
+
+        val decoded = runCatching { String(Base64.decode(value, Base64.DEFAULT)) }.getOrNull() ?: return null
+        return IFRAME_SRC.find(decoded)?.groupValues?.getOrNull(1)?.trim()?.ifBlank { null }
+            ?: HTTP_URL.find(decoded)?.value
     }
 
-    private fun titleOf(document: Document): String? =
-        document.selectFirst(".entry-title")?.text()?.trim()?.ifBlank { null }
-
-    private fun posterOf(document: Document): String? =
-        document.selectFirst("div.bigcontent .thumb img")?.attr("src")?.ifBlank { null }
-            ?: document.selectFirst("img.ts-post-image")?.attr("src")?.ifBlank { null }
-            ?: document.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
-
-    private fun plotOf(document: Document): String? =
-        document.selectFirst("div.bigcontent .infox .desc")?.text()?.trim()?.ifBlank { null }
-            ?: document.selectFirst("div.bigcontent .mindesc")?.text()?.trim()?.ifBlank { null }
-
-    private fun tagsOf(document: Document): List<String> =
-        document.select("div.genxed a[href^=/genres/]").mapNotNull { it.text().trim().ifBlank { null } }
-
-    /** Arsip /anime/ memakai ?page=N, arsip WordPress lain memakai /page/N/. */
-    private fun pagedUrl(data: String, page: Int): String {
-        if (page <= 1) return "$mainUrl$data"
-        if (data.contains("/anime")) return "$mainUrl$data&page=$page"
-        if (data == "/") return "$mainUrl/page/$page/"
-        val path = data.substringBefore("?")
-        val query = data.substringAfter("?", "")
-        val suffix = if (query.isBlank()) "" else "?$query"
-        return "$mainUrl$path/page/$page/$suffix"
-    }
+    // Gambar /wp-content/uploads menolak request tanpa Referer situs dan User-Agent browser.
+    private fun imageHeaders() = mapOf("Referer" to "$mainUrl/", "User-Agent" to BROWSER_UA)
 
     private companion object {
-        val IFRAME_SRC = Regex("""src="([^"]+)"""")
+        const val RECOMMENDED = "rekomendasi"
+        const val BROWSER_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
+
+        val IFRAME_SRC = Regex("""src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val HTTP_URL = Regex("""https?://[^\s"'<>]+""")
     }
 }

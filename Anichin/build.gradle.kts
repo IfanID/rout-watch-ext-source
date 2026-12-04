@@ -1,4 +1,4 @@
-version = 1
+version = 2
 
 cloudstream {
     description = "Donghua subtitle Indonesia dari Anichin"
@@ -16,5 +16,6 @@ cloudstream {
     // Plugin ini tidak memuat resource Android sendiri, jadi tidak perlu aapt2.
     requiresResources = false
 
-    iconUrl = "https://anichin.moe/wp-content/uploads/2023/05/cropped-7c6qsksq-1-300x300.png"
+    // Ikon wp-content menolak request tanpa Referer, jadi dipakai layanan favicon.
+    iconUrl = "https://www.google.com/s2/favicons?domain=https://anichin.moe&sz=256"
 }

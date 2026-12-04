@@ -3,7 +3,7 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
 }
 
-version = 2
+version = 3
 
 cloudstream {
     description = "Film dan series subtitle Indonesia dari Idlix"

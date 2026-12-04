@@ -16,18 +16,19 @@ https://ifanid.github.io/rout-watch-ext/repo.json
 Modul yang tersedia saat ini:
 
 - `Idlix` (`idlixmovie.com`, API `z3.idlixku.com`) — film dan series dengan pencarian, detail
-  episode per season, subtitle Indonesia, dan rekomendasi. Tanpa login resolusi yang didapat 480p.
+  episode per season, subtitle Indonesia, dan rekomendasi. Tanpa login resolusi dibatasi 720p;
+  masuk akun menaikkannya sampai 1080p.
 - Beranda: **Film Terbaru**, **Series Terbaru**, serta jaringan **Netflix**, **Disney+**, **HBO**,
   **Amazon Prime**, dan **Apple TV+**.
-- Pengaturan (tombol gear): bahasa subtitle (Indonesia saja atau Indonesia + English), jumlah coba
-  ulang stream saat gagal, dan tampilkan/sembunyikan rekomendasi.
+- Pengaturan (tombol gear): login akun Idlix (email/username + kata sandi) untuk membuka
+  resolusi sampai 1080p.
 - `Anichin` (`anichin.moe`) — donghua dengan pencarian, daftar series, detail episode, dan mirror
-  server. Video diserahkan ke extractor bawaan (ok.ru, dan sejenisnya).
-- Beranda: **Rilisan Terbaru**, **Donghua**, **Movie**, **Sedang Tayang**, dan **Selesai**.
+  server. Video diserahkan ke extractor bawaan Cloudstream (ok.ru, Dailymotion, dan sejenisnya).
+- Beranda: **Rilisan Terbaru** dan **Rekomendasi** (satu baris per genre).
 - `Oppadrama` (`oppa.biz`) — drama Korea, film, dan variety show dengan pencarian, daftar episode
-  per judul, serta tautan unduhan (Buzzheavier, DataNodes, dan lain-lain).
-- Beranda: **Episode Terbaru**, **Sedang Tayang**, **Drama Korea**, **Film**, **Variety**, dan
-  **Selesai**. Bermain lewat API player `vid.oppadrama.cc`.
+  per judul, tautan unduhan, serta pemutaran lewat API player `vid.oppadrama.cc`.
+- Beranda: **Episode Terbaru**, **Sedang Tayang**, **Drama** (dan per negara),
+  **Series Barat**, **Netflix**, **Film** (dan per negara), **Variety Show**, serta **Animasi**.
 - `Kazefuri` (`sv4.kazefuri.cloud`) — donghua dengan pencarian, daftar series, dan mirror
   Premium, Dailymotion, OK.ru, serta Rumble.
 - Beranda: **Series Terbaru**, **Terpopuler Hari Ini**, dan **Populer** — rentang Mingguan,
