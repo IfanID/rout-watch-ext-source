@@ -15,6 +15,19 @@ https://ifanid.github.io/rout-watch-ext/repo.json
 
 Modul yang tersedia saat ini:
 
+- `Idlix` (`idlixmovie.com`, API `z3.idlixku.com`) — film dan series dengan pencarian, detail
+  episode per season, subtitle Indonesia, dan rekomendasi. Tanpa login resolusi yang didapat 480p.
+- Beranda: **Film Terbaru**, **Series Terbaru**, serta jaringan **Netflix**, **Disney+**, **HBO**,
+  **Amazon Prime**, dan **Apple TV+**.
+- Pengaturan (tombol gear): bahasa subtitle (Indonesia saja atau Indonesia + English), jumlah coba
+  ulang stream saat gagal, dan tampilkan/sembunyikan rekomendasi.
+- `Anichin` (`anichin.moe`) — donghua dengan pencarian, daftar series, detail episode, dan mirror
+  server. Video diserahkan ke extractor bawaan (ok.ru, dan sejenisnya).
+- Beranda: **Rilisan Terbaru**, **Donghua**, **Movie**, **Sedang Tayang**, dan **Selesai**.
+- `Oppadrama` (`oppa.biz`) — drama Korea, film, dan variety show dengan pencarian, daftar episode
+  per judul, serta tautan unduhan (Buzzheavier, DataNodes, dan lain-lain).
+- Beranda: **Episode Terbaru**, **Sedang Tayang**, **Drama Korea**, **Film**, **Variety**, dan
+  **Selesai**. Bermain lewat API player `vid.oppadrama.cc`.
 - `Kazefuri` (`sv4.kazefuri.cloud`) — donghua dengan pencarian, daftar series, dan mirror
   Premium, Dailymotion, OK.ru, serta Rumble.
 - Beranda: **Series Terbaru**, **Terpopuler Hari Ini**, dan **Populer** — rentang Mingguan,
