@@ -1,4 +1,4 @@
-version = 7
+version = 8
 
 cloudstream {
     description = "Drama Korea, film, dan variety show subtitle Indonesia dari Oppadrama"
@@ -8,7 +8,7 @@ cloudstream {
      * Status int:
      * 0: Down, 1: Ok, 2: Slow, 3: Beta-only
      **/
-    status = 2
+    status = 1
 
     tvTypes = listOf("Movie", "TvSeries")
     language = "id"
