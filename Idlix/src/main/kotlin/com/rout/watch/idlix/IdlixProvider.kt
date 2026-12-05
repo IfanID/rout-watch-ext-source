@@ -166,8 +166,12 @@ class IdlixProvider : MainAPI() {
 
         stream.subtitles.orEmpty().forEach { subtitle ->
             if (!isSubtitleWanted(subtitle.lang)) return@forEach
-            val src = subtitle.src?.toDirectUrl() ?: return@forEach
-            subtitleCallback.invoke(newSubtitleFile(subtitle.lang.toLanguageName(), src))
+            // Terjemahan ke Indonesia dikerjakan di server Idlix, jadi URL proksi
+            // harus dipakai apa adanya; membongkar parameternya justru mengambil
+            // berkas asli berbahasa Inggris.
+            val src = subtitle.src?.ifBlank { null } ?: return@forEach
+            val href = if (src.startsWith("http")) src else "$WEB_URL$src"
+            subtitleCallback.invoke(newSubtitleFile(subtitle.lang.toLanguageName(), href))
         }
 
         return stream.m3u8s.orEmpty().isNotEmpty()
