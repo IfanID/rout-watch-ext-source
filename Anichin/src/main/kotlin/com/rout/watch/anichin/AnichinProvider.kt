@@ -24,6 +24,7 @@ import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.jsoup.nodes.Element
 
 /**
@@ -170,6 +171,23 @@ class AnichinProvider : MainAPI() {
             if (id != null) loadExtractor("https://www.dailymotion.com/embed/video/$id", referer, subtitleCallback, callback)
             return
         }
+
+        // Server yang tidak tercakup extractor bawaan (abyss, embedorigin,
+        // morencius) dibongkar di PlayerResolvers; sisanya diserahkan ke
+        // loadExtractor.
+        val resolved = PlayerResolvers.resolve(full, "$mainUrl/", mapOf("User-Agent" to BROWSER_UA))
+        if (resolved.isNotEmpty()) {
+            resolved.forEach { stream ->
+                callback.invoke(
+                    newExtractorLink(name, stream.label, stream.url, stream.type) {
+                        this.referer = stream.referer
+                        this.quality = stream.quality
+                    }
+                )
+            }
+            return
+        }
+
         loadExtractor(full, referer, subtitleCallback, callback)
     }
 
