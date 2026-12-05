@@ -3,7 +3,7 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
 }
 
-version = 4
+version = 5
 
 cloudstream {
     description = "Streaming donghua subtitle Indonesia dari Kazefuri"

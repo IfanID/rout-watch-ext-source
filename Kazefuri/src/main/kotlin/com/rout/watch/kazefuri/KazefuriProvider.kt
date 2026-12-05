@@ -23,6 +23,7 @@ import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.PreferenceDelegate
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.jsoup.nodes.Element
 
 class KazefuriProvider : MainAPI() {
@@ -128,9 +129,42 @@ class KazefuriProvider : MainAPI() {
             .distinct()
 
         iframes.forEach { src ->
+            if (extract(src, data, subtitleCallback, callback)) return@forEach
             loadExtractor(src, data, subtitleCallback, callback)
         }
         return iframes.isNotEmpty()
+    }
+
+    /**
+     * Server yang tidak tercakup extractor bawaan ditangani lebih dulu:
+     * pembungkus Dailymotion (nunadrama/geo/go) dialihkan ke embed Dailymotion,
+     * sedangkan morencius dan rmb.anichin.bio dibongkar langsung. Mengembalikan
+     * true bila [src] sudah selesai ditangani.
+     */
+    private suspend fun extract(
+        src: String,
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+    ): Boolean {
+        if (PlayerResolvers.isDailymotionWrapper(src)) {
+            val embed = PlayerResolvers.dailymotionEmbed(src) ?: return false
+            loadExtractor(embed, referer, subtitleCallback, callback)
+            return true
+        }
+
+        val resolved = PlayerResolvers.resolve(src, "$mainUrl/", mapOf("User-Agent" to BROWSER_UA))
+        if (resolved.isEmpty()) return false
+
+        resolved.forEach { stream ->
+            callback.invoke(
+                newExtractorLink(name, stream.label, stream.url, stream.type) {
+                    this.referer = stream.referer
+                    this.quality = stream.quality
+                }
+            )
+        }
+        return true
     }
 
     private fun Element.toSearchResponse(): AnimeSearchResponse? {
@@ -169,6 +203,10 @@ class KazefuriProvider : MainAPI() {
 
         // Dipilih lewat pengaturan plugin (tombol gear di beranda).
         var popularRange: String by PreferenceDelegate("kazefuri_popular_range", "weekly")
+
+        // UA browser untuk permintaan ke host embed yang menolak klien kosong.
+        private const val BROWSER_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
 
         private val IFRAME_SRC = Regex("""src="([^"]+)"""")
     }
